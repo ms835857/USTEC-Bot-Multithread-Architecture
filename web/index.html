@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>USTEC Tested V1 — Live Strategy Control Dashboard</title>
+    <meta name="description" content="Real-time multi-threaded trading strategy execution dashboard for USTEC_Tested_V1 Engine.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- TOP NAVIGATION & HEADER -->
+        <header class="dashboard-header">
+            <div class="brand">
+                <div class="logo-icon">⚡</div>
+                <div class="brand-text">
+                    <h1>USTEC Tested V1</h1>
+                    <p class="subtitle">Multi-Threaded Live Execution Engine</p>
+                </div>
+            </div>
+
+            <!-- MASTER ENGINE HEARTBEAT & STATUS -->
+            <div class="header-status">
+                <div class="heartbeat-badge" id="master-heartbeat">
+                    <span class="heartbeat-pulse"></span>
+                    <span>Engine Heartbeat: <strong id="heartbeat-time">12:49:10</strong></span>
+                </div>
+                <div class="status-pill connected" id="connection-status">
+                    <span class="status-dot"></span>
+                    <span id="status-text">MT5 Connected</span>
+                </div>
+                <div class="account-info">
+                    <span class="account-label">Account:</span>
+                    <span class="account-val" id="account-id">#1218016</span>
+                    <span class="server-tag" id="account-server">PXBTTrading-1</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- KPI SUMMARY CARDS -->
+        <section class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Account Balance</div>
+                <div class="kpi-value" id="val-balance">$0.00</div>
+                <div class="kpi-sub">Total Capital</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Account Equity</div>
+                <div class="kpi-value" id="val-equity">$0.00</div>
+                <div class="kpi-sub">Live Value</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Open P&L</div>
+                <div class="kpi-value neutral" id="val-profit">$0.00</div>
+                <div class="kpi-sub">Floating Profit/Loss</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Active Strategies</div>
+                <div class="kpi-value highlight" id="val-active-strats">11 / 11 Active</div>
+                <div class="kpi-sub">Live Heartbeat Threads</div>
+            </div>
+        </section>
+
+        <!-- MAIN DASHBOARD CONTENT -->
+        <main class="main-content">
+            <!-- LIVE POSITIONS & EXECUTED TRADES -->
+            <div class="tables-split">
+                <!-- ACTIVE POSITIONS PANEL (This Bot's Trades Only) -->
+                <section class="section-container table-card">
+                    <div class="section-header">
+                        <h2>Active Open Positions (Engine #99971 - #99981)</h2>
+                        <span class="badge" id="open-positions-count">0 Open</span>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Ticket</th>
+                                    <th>Strategy / Magic</th>
+                                    <th>Symbol</th>
+                                    <th>Lots</th>
+                                    <th>Entry Price</th>
+                                    <th>SL</th>
+                                    <th>TP</th>
+                                    <th>P&L ($)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="positions-table-body">
+                                <tr>
+                                    <td colspan="8" class="empty-state">No open positions active for this bot engine.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- EXECUTED TRADES HISTORY PANEL -->
+                <section class="section-container table-card">
+                    <div class="section-header">
+                        <h2>Executed Trade History Log</h2>
+                        <span class="badge" id="trade-history-count">0 Logged</span>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Time</th>
+                                    <th>Strategy</th>
+                                    <th>Lots</th>
+                                    <th>Entry Price</th>
+                                    <th>SL</th>
+                                    <th>TP</th>
+                                    <th>Profit ($)</th>
+                                    <th>Outcome</th>
+                                </tr>
+                            </thead>
+                            <tbody id="trades-table-body">
+                                <tr>
+                                    <td colspan="8" class="empty-state">No trade history recorded today.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <!-- SIDE FLOATING ACTION BUTTON FOR STRATEGIES -->
+    <button class="floating-strat-btn" id="btn-toggle-strategies">
+        <span class="btn-icon">⚡</span>
+        <span class="btn-text">Strategies</span>
+        <span class="btn-count">11</span>
+    </button>
+
+    <!-- GLASSMORPHIC OVERLAY & SLIDING STRATEGIES DRAWER -->
+    <div class="strategies-overlay" id="strategies-overlay">
+        <div class="overlay-backdrop" id="overlay-backdrop"></div>
+
+        <div class="sliding-drawer" id="sliding-drawer">
+            <div class="drawer-header">
+                <div class="drawer-title">
+                    <h2>⚡ Live Strategy Monitor (Click Any Card for Setup & Trade Log)</h2>
+                    <p class="drawer-sub">Shows position status, entry price, SL, TP, and execution logs for each strategy</p>
+                </div>
+                <button class="close-drawer-btn" id="btn-close-drawer">✕</button>
+            </div>
+
+            <div class="strategies-grid" id="strategies-grid">
+                <!-- Dynamic 11 Strategy Cards Rendered via app.js -->
+            </div>
+        </div>
+    </div>
+
+    <!-- STRATEGY DETAIL MODAL -->
+    <div class="detail-modal-overlay" id="detail-modal-overlay">
+        <div class="detail-modal-backdrop" id="detail-backdrop"></div>
+        <div class="detail-modal-content">
+            <div class="detail-modal-header">
+                <div class="detail-title-group">
+                    <span class="detail-icon" id="detail-strat-icon">📈</span>
+                    <div>
+                        <h2 id="detail-strat-name">EMA20_Bounce</h2>
+                        <span class="magic-badge" id="detail-strat-magic">Magic #99972</span>
+                    </div>
+                </div>
+                <button class="close-drawer-btn" id="btn-close-detail">✕</button>
+            </div>
+
+            <div class="detail-body">
+                <!-- SETUP & POSITION STATUS CARD -->
+                <div class="detail-section">
+                    <h3>Current Setup & Position Status</h3>
+                    <div class="status-summary-box" id="detail-status-box">
+                        <div class="status-badge-row">
+                            <span class="detail-status-pill" id="detail-status-pill">POSITION ACTIVE</span>
+                            <span class="detail-hb" id="detail-hb-time">❤️ Heartbeat: 12:49:12</span>
+                        </div>
+                        <div class="detail-reason-text" id="detail-reason-text">
+                            Scanning market conditions...
+                        </div>
+                    </div>
+                </div>
+
+                <!-- POSITION DETAILS (Entry, SL, TP) -->
+                <div class="detail-section" id="detail-position-section" style="display: none;">
+                    <h3>Active Position Details</h3>
+                    <div class="pos-params-grid">
+                        <div class="param-card">
+                            <span class="param-label">Entry Price</span>
+                            <span class="param-val" id="detail-pos-entry">0.00</span>
+                        </div>
+                        <div class="param-card">
+                            <span class="param-label">Stop Loss (SL)</span>
+                            <span class="param-val sl" id="detail-pos-sl">0.00</span>
+                        </div>
+                        <div class="param-card">
+                            <span class="param-label">Take Profit (TP)</span>
+                            <span class="param-val tp" id="detail-pos-tp">0.00</span>
+                        </div>
+                        <div class="param-card">
+                            <span class="param-label">Floating Profit</span>
+                            <span class="param-val" id="detail-pos-profit">$0.00</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STRATEGY TRADE EXECUTION LOG -->
+                <div class="detail-section">
+                    <h3>Executed Trade Log for Strategy</h3>
+                    <div class="table-wrapper" style="max-height: 250px;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Time</th>
+                                    <th>Lots</th>
+                                    <th>Entry Price</th>
+                                    <th>SL</th>
+                                    <th>TP</th>
+                                    <th>Profit ($)</th>
+                                    <th>Outcome</th>
+                                </tr>
+                            </thead>
+                            <tbody id="detail-trades-body">
+                                <tr>
+                                    <td colspan="7" class="empty-state">No trades executed yet for this strategy.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
