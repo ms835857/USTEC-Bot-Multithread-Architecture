@@ -1,8 +1,8 @@
 """
 Embedded Multi-Threaded Web Server & Real-Time API for USTEC_Tested_V1_Engine.
 Provides REST endpoints and Server-Sent Events (SSE) for instant sub-50ms dashboard updates.
-Uses ThreadingMixIn for non-blocking concurrent request handling (instant page reloads & position table updates).
-Enforces zero browser caching for static files so HTML/CSS/JS edits take effect instantly on refresh.
+Uses ThreadingMixIn for non-blocking concurrent request handling.
+Enforces zero browser caching for static files so HTML/CSS/JS edits take effect instantly.
 """
 
 import os
@@ -12,12 +12,19 @@ import time
 import queue
 import csv
 import threading
+import importlib
+import inspect
+import pkgutil
 from socketserver import ThreadingMixIn
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 import MetaTrader5 as mt5
 
 import config
+
+# Non-Blocking Engine Execution State Control
+engine_running_event = threading.Event()
+engine_running_event.set()  # Default engine active
 
 # Global SSE Event Queue
 sse_clients = []
@@ -27,7 +34,60 @@ sse_lock = threading.Lock()
 strategy_states = {}
 strategy_states_lock = threading.Lock()
 
-ENGINE_MAGIC_NUMBERS = set(config.MAGIC_NUMBERS.values())
+broadcast_thread_started = False
+broadcast_thread_lock = threading.Lock()
+
+
+def discover_strategies():
+    """
+    Dynamically scans the strategies/ directory for subclasses of BaseStrategy.
+    Discovers strategy modules automatically without hardcoding magic numbers or strategy lists.
+    """
+    discovered = []
+    try:
+        from strategies.base_strategy import BaseStrategy
+        strategies_dir = os.path.join(os.path.dirname(__file__), "strategies")
+        if os.path.isdir(strategies_dir):
+            for filename in os.listdir(strategies_dir):
+                if filename.endswith(".py") and filename not in ("__init__.py", "base_strategy.py"):
+                    mod_name = filename[:-3]
+                    try:
+                        mod = importlib.import_module(f"strategies.{mod_name}")
+                        for attr_name in dir(mod):
+                            attr = getattr(mod, attr_name)
+                            if (inspect.isclass(attr) and 
+                                issubclass(attr, BaseStrategy) and 
+                                attr is not BaseStrategy):
+                                instance = attr()
+                                discovered.append(instance)
+                    except Exception as err:
+                        print(f"[DISCOVERY WARNING] Could not load strategy from {filename}: {err}")
+    except Exception as e:
+        print(f"[DISCOVERY WARNING] Error scanning strategies package: {e}")
+
+    return discovered
+
+
+# Dynamic Strategy Discovery & Magic Number Setup
+discovered_strategies = discover_strategies()
+if discovered_strategies:
+    ENGINE_MAGIC_NUMBERS = {s.magic_number for s in discovered_strategies}
+else:
+    ENGINE_MAGIC_NUMBERS = set(config.MAGIC_NUMBERS.values())
+
+# Initialize strategy states for all discovered strategies
+for strat in discovered_strategies:
+    strategy_states[strat.strategy_name] = {
+        "name": strat.strategy_name,
+        "magic": strat.magic_number,
+        "status": "SCANNING",
+        "last_action": "Thread registered.",
+        "trade_count": 0,
+        "position": None,
+        "heartbeat_time": time.strftime("%H:%M:%S", time.localtime()),
+        "heartbeat_ts": time.time(),
+        "timestamp": time.time()
+    }
 
 
 def get_active_engine_positions():
@@ -70,7 +130,6 @@ def update_strategy_state(name, magic, status="SCANNING", last_action="Scanning 
         }
     broadcast_sse("strategy_update", strategy_states[name])
 
-    # If position status changed or trade was opened, instantly push position table update to dashboard!
     if position or status in ["POSITION_ACTIVE", "TRADE_OPEN"]:
         pos_list = get_active_engine_positions()
         broadcast_sse("positions_update", pos_list)
@@ -91,9 +150,102 @@ def broadcast_sse(event_type, data):
                 sse_clients.remove(client_q)
 
 
+mt5_init_lock = threading.Lock()
+
+
+def ensure_mt5_initialized():
+    """Ensures MT5 terminal IPC connection is initialized and active."""
+    with mt5_init_lock:
+        account = mt5.account_info()
+        if account is None:
+            if mt5.initialize():
+                account = mt5.account_info()
+                if account:
+                    print(f"[MT5 SUCCESS] Connected to Account #{account.login} (Server: {account.server}, Balance: ${account.balance:.2f})")
+                return account is not None
+            else:
+                print(f"[MT5 WARNING] MT5 Initialization failed: {mt5.last_error()}")
+                return False
+        return True
+
+
+engine_threads_started = False
+engine_threads_lock = threading.Lock()
+
+
+def start_engine_worker_threads():
+    global engine_threads_started
+    with engine_threads_lock:
+        if engine_threads_started:
+            return
+        ensure_mt5_initialized()
+        try:
+            from live_engine import run_strategy_loop
+            strategies = discovered_strategies if discovered_strategies else discover_strategies()
+            print(f"\n[ENGINE] Initializing {len(strategies)} strategy worker threads...")
+            for idx, strat in enumerate(strategies, start=1):
+                update_strategy_state(strat.strategy_name, strat.magic_number, status="SCANNING", last_action="Thread registered.")
+                t = threading.Thread(
+                    target=run_strategy_loop,
+                    args=(strat, config.SYMBOL, config.CORR_SYMBOL),
+                    name=f"Thread_{strat.strategy_name}",
+                    daemon=True
+                )
+                t.start()
+            engine_threads_started = True
+            print(f"[ENGINE] All {len(strategies)} strategy worker threads spawned concurrently.\n")
+        except Exception as e:
+            print(f"[ENGINE WARNING] Could not start strategy threads: {e}")
+
+
+def background_broadcast_loop():
+    """
+    1000ms WebSocket/SSE Broadcast Loop
+    Streams MT5 account state, open positions, and strategy thread heartbeats every 1000ms.
+    """
+    ensure_mt5_initialized()
+    while True:
+        try:
+            time.sleep(1.0)
+            ensure_mt5_initialized()
+            account = mt5.account_info()
+            status_data = {
+                "symbol": config.SYMBOL,
+                "connected": account is not None,
+                "account_id": account.login if account else "N/A",
+                "server": account.server if account else "N/A",
+                "balance": round(account.balance, 2) if account else 0.0,
+                "equity": round(account.equity, 2) if account else 0.0,
+                "margin": round(account.margin, 2) if account else 0.0,
+                "free_margin": round(account.margin_free, 2) if account else 0.0,
+                "profit": round(account.profit, 2) if account else 0.0,
+                "engine_running": engine_running_event.is_set(),
+                "engine_time": time.strftime("%H:%M:%S", time.localtime()),
+                "engine_ts": time.time()
+            }
+            broadcast_sse("status_update", status_data)
+
+            pos_list = get_active_engine_positions()
+            broadcast_sse("positions_update", pos_list)
+
+            with strategy_states_lock:
+                strats = list(strategy_states.values())
+            broadcast_sse("strategies_update", strats)
+        except Exception:
+            pass
+
+
+def start_broadcast_loop_if_needed():
+    global broadcast_thread_started
+    with broadcast_thread_lock:
+        if not broadcast_thread_started:
+            t = threading.Thread(target=background_broadcast_loop, daemon=True, name="SSE_1000ms_Loop")
+            t.start()
+            broadcast_thread_started = True
+
+
 class ThreadingQuietHTTPServer(ThreadingMixIn, HTTPServer):
-    """Multi-threaded HTTPServer that handles requests concurrently in daemon threads
-    and silently suppresses browser socket disconnect tracebacks."""
+    """Multi-threaded HTTPServer that handles requests concurrently in daemon threads."""
     daemon_threads = True
 
     def handle_error(self, request, client_address):
@@ -107,9 +259,18 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def do_OPTIONS(self):
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With")
+        self.end_headers()
+
     def do_GET(self):
         parsed = urlparse(self.path)
-        path = parsed.path
+        path = parsed.path.rstrip("/")
+        if path == "":
+            path = "/"
 
         try:
             if path == "/api/stream":
@@ -127,10 +288,47 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/trades":
                 self.handle_api_trades()
                 return
+            elif path == "/api/engine/start":
+                engine_running_event.set()
+                self.send_json({"status": "success", "message": "Engine Started", "running": True})
+                return
+            elif path == "/api/engine/stop":
+                engine_running_event.clear()
+                self.send_json({"status": "success", "message": "Engine Stopped", "running": False})
+                return
             else:
-                self.handle_static_file(path)
+                self.handle_static_file(parsed.path)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             pass
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/")
+
+        if path in ("/api/engine/start", "/api/engine/start/"):
+            engine_running_event.set()
+            self.send_response(200)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            response_data = json.dumps({"status": "success", "message": "Engine Started", "running": True}).encode("utf-8")
+            self.wfile.write(response_data)
+
+        elif path in ("/api/engine/stop", "/api/engine/stop/"):
+            engine_running_event.clear()
+            self.send_response(200)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            response_data = json.dumps({"status": "success", "message": "Engine Stopped", "running": False}).encode("utf-8")
+            self.wfile.write(response_data)
+
+        else:
+            self.send_response(404)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "error", "message": "Endpoint Not Found"}')
 
     def handle_sse_stream(self):
         try:
@@ -155,7 +353,6 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-        # Push initial position list on SSE connect
         pos_init = f"event: positions_update\ndata: {json.dumps(get_active_engine_positions())}\n\n"
         try:
             self.wfile.write(pos_init.encode("utf-8"))
@@ -178,6 +375,7 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
                     sse_clients.remove(client_q)
 
     def handle_api_status(self):
+        ensure_mt5_initialized()
         account = mt5.account_info()
         data = {
             "symbol": config.SYMBOL,
@@ -189,6 +387,7 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
             "margin": round(account.margin, 2) if account else 0.0,
             "free_margin": round(account.margin_free, 2) if account else 0.0,
             "profit": round(account.profit, 2) if account else 0.0,
+            "engine_running": engine_running_event.is_set(),
             "engine_time": time.strftime("%H:%M:%S", time.localtime()),
             "engine_ts": time.time()
         }
@@ -272,8 +471,29 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
             pass
 
 
-def start_web_server(port=5000):
+def start_web_server(port=8000):
+    ensure_mt5_initialized()
+    start_broadcast_loop_if_needed()
+    start_engine_worker_threads()
     server = ThreadingQuietHTTPServer(("0.0.0.0", port), EngineDashboardHandler)
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     return port
+
+
+if __name__ == "__main__":
+    port = 8000
+    if len(sys.argv) > 1:
+        try:
+            port = int(sys.argv[1])
+        except ValueError:
+            pass
+    print(f"[WEB SERVER] Starting server on http://127.0.0.1:{port}")
+    ensure_mt5_initialized()
+    start_broadcast_loop_if_needed()
+    start_engine_worker_threads()
+    server = ThreadingQuietHTTPServer(("0.0.0.0", port), EngineDashboardHandler)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("[WEB SERVER] Server stopped.")

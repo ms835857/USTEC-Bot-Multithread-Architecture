@@ -117,6 +117,15 @@ def run_strategy_loop(strategy, symbol: str, corr_symbol: str):
     )
 
     while True:
+        if not web_server.engine_running_event.is_set():
+            web_server.update_strategy_state(
+                strategy.strategy_name,
+                strategy.magic_number,
+                status="PAUSED",
+                last_action="Engine paused via Master Control."
+            )
+            time.sleep(1)
+            continue
         try:
             with mt5_lock:
                 helpers.update_session_data(symbol)
