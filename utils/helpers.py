@@ -662,26 +662,28 @@ def check_m5_reclaim_candle(symbol, vwap):
 
 def check_amd_sweep_and_bos(symbol, asia_low):
     if asia_low is None:
-        return False, None, None
+        return False, None, None, False, None
     df_m15 = get_data(symbol, mt5.TIMEFRAME_M15, 20)
     if df_m15 is None or len(df_m15) < 10:
-        return False, None, None
+        return False, None, None, False, None
     recent_swept = False
     sweep_low = None
+    sweep_high = None
     for i in range(len(df_m15)-1, max(0, len(df_m15)-8), -1):
         if df_m15['low'].iloc[i] < asia_low:
             recent_swept = True
             sweep_low = df_m15['low'].iloc[i]
+            sweep_high = df_m15['high'].iloc[i]
             break
     if not recent_swept:
-        return False, None, None
+        return False, None, None, False, None
     df_m5 = get_data(symbol, mt5.TIMEFRAME_M5, 10)
     if df_m5 is None or len(df_m5) < 5:
-        return False, sweep_low, None
+        return False, sweep_low, sweep_high, False, None
     bos_level = get_m5_bos_level(symbol)
     if bos_level and df_m5['close'].iloc[-1] > bos_level:
-        return True, sweep_low, bos_level
-    return False, sweep_low, None
+        return True, sweep_low, sweep_high, True, bos_level
+    return False, sweep_low, sweep_high, False, None
 
 
 def check_market_structure_shift(symbol, lookback=20):
