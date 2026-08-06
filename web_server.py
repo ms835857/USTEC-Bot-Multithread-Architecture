@@ -20,6 +20,13 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 import MetaTrader5 as mt5
 
+# CRITICAL: When run as `python web_server.py`, Python registers this module as '__main__',
+# not 'web_server'. But live_engine.py and strategies/*.py do `import web_server`, which
+# would create a SECOND module instance with separate strategy_states, sse_clients, etc.
+# This alias MUST be set before discover_strategies() (below) triggers strategy imports.
+if __name__ == '__main__':
+    sys.modules['web_server'] = sys.modules['__main__']
+
 import config
 
 # Non-Blocking Engine Execution State Control
@@ -92,7 +99,9 @@ for strat in discovered_strategies:
 
 def get_active_engine_positions():
     """Helper to fetch open positions filtered strictly by engine Magic Numbers."""
-    positions = mt5.positions_get() or []
+    ensure_mt5_initialized()
+    with mt5_init_lock:
+        positions = mt5.positions_get() or []
     res = []
     for p in positions:
         if int(p.magic) in ENGINE_MAGIC_NUMBERS:
@@ -208,7 +217,8 @@ def background_broadcast_loop():
         try:
             time.sleep(1.0)
             ensure_mt5_initialized()
-            account = mt5.account_info()
+            with mt5_init_lock:
+                account = mt5.account_info()
             status_data = {
                 "symbol": config.SYMBOL,
                 "connected": account is not None,
@@ -307,6 +317,7 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
 
         if path in ("/api/engine/start", "/api/engine/start/"):
             engine_running_event.set()
+            broadcast_sse("notification", {"title": "▶️ USTEC Engine Started", "body": "Master Execution Engine resumed. All 11 strategies scanning."})
             self.send_response(200)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Type", "application/json")
@@ -316,6 +327,7 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
 
         elif path in ("/api/engine/stop", "/api/engine/stop/"):
             engine_running_event.clear()
+            broadcast_sse("notification", {"title": "⏸️ USTEC Engine Paused", "body": "Master Control paused engine loops. Market scanning halted."})
             self.send_response(200)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Type", "application/json")
@@ -376,7 +388,8 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
 
     def handle_api_status(self):
         ensure_mt5_initialized()
-        account = mt5.account_info()
+        with mt5_init_lock:
+            account = mt5.account_info()
         data = {
             "symbol": config.SYMBOL,
             "connected": account is not None,

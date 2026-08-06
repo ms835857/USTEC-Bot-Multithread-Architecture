@@ -18,5 +18,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /**
    * Explicitly exit the application and stop background processes
    */
-  quitApp: () => ipcRenderer.invoke('quit-app')
+  quitApp: () => ipcRenderer.invoke('quit-app'),
+
+  /**
+   * Trigger native OS desktop Toast Notification
+   */
+  showNotification: (title, body) => ipcRenderer.invoke('show-notification', { title, body })
 });

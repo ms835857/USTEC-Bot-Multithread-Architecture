@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, Notification } = require('electron');
 const path = require('path');
 const { spawn, exec } = require('child_process');
 const fs = require('fs');
@@ -126,12 +126,11 @@ function createWindow() {
     mainWindow.show();
   });
 
-  // Minimize to system tray on window close attempt unless quitting
-  mainWindow.on('close', (event) => {
+  // Close event: Ensure closing main window triggers app quit and process cleanup
+  mainWindow.on('close', () => {
     if (!isQuitting) {
-      event.preventDefault();
-      mainWindow.hide();
-      return false;
+      isQuitting = true;
+      app.quit();
     }
   });
 
@@ -199,7 +198,7 @@ function createTray() {
 }
 
 /**
- * Safely terminates spawned Python process tree.
+ * Safely terminates spawned Python process tree synchronously.
  */
 function killPythonProcess() {
   if (!pythonProcess || pythonProcess.killed) return;
@@ -208,20 +207,17 @@ function killPythonProcess() {
   console.log(`[Electron] Terminating Python process tree (PID: ${pid})...`);
 
   if (process.platform === 'win32') {
-    exec(`taskkill /F /T /PID ${pid}`, (error) => {
-      if (error) {
-        console.error(`[Electron] Taskkill failed for PID ${pid}:`, error.message);
-      } else {
-        console.log(`[Electron] Successfully killed Python process tree (PID ${pid}).`);
-      }
-    });
+    try {
+      const { execSync } = require('child_process');
+      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
+      console.log(`[Electron] Successfully killed Python process tree (PID ${pid}).`);
+    } catch (e) {
+      console.error(`[Electron] Taskkill error for PID ${pid}:`, e.message);
+    }
   } else {
-    pythonProcess.kill('SIGTERM');
-    setTimeout(() => {
-      if (pythonProcess && !pythonProcess.killed) {
-        pythonProcess.kill('SIGKILL');
-      }
-    }, 2000);
+    try {
+      pythonProcess.kill('SIGKILL');
+    } catch (e) {}
   }
 }
 
@@ -240,6 +236,20 @@ ipcMain.handle('show-window', () => {
 ipcMain.handle('quit-app', () => {
   isQuitting = true;
   app.quit();
+});
+
+ipcMain.handle('show-notification', (event, { title, body }) => {
+  try {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: title || 'USTEC MT5 Trading Bot',
+        body: body || '',
+        icon: path.join(__dirname, 'web', 'favicon.ico')
+      }).show();
+    }
+  } catch (e) {
+    console.error('[Electron Notification Error]', e);
+  }
 });
 
 // App Lifecycle Hooks

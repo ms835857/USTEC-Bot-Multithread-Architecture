@@ -91,8 +91,8 @@ function updateStrategyCard(data) {
     const isDisabled = statusStr.includes("DISABLED") || statusStr.includes("PAUSED") || statusStr.includes("IDLE");
 
     let cardClass = "running";
-    let pillClass = "running";
-    let pillLabel = "NO POSITION";
+    let pillClass = "scanning";
+    let pillLabel = data.status || "SCANNING";
 
     if (hasPosition || statusStr === "POSITION_ACTIVE" || statusStr === "TRADE_OPEN") {
         cardClass = "position_active";
@@ -157,7 +157,7 @@ function createStrategyCardDOM(cardName, magic, icon) {
         <div class="strat-card-body" style="display: flex; justify-content: space-between; align-items: center;">
             <div class="strat-status-pill scanning" id="pill-${cardName}">
                 <span class="card-heartbeat-dot" id="dot-${cardName}"></span>
-                <span id="pill-text-${cardName}">NO POSITION</span>
+                <span id="pill-text-${cardName}">SCANNING</span>
             </div>
             <div class="card-heartbeat">
                 <span>❤️</span>
@@ -480,6 +480,15 @@ function initRealtimeStream() {
         } catch (err) {}
     });
 
+    eventSource.addEventListener("notification", (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            if (window.electronAPI && typeof window.electronAPI.showNotification === 'function') {
+                window.electronAPI.showNotification(data.title || "USTEC MT5 Trading Bot", data.body || "");
+            }
+        } catch (err) {}
+    });
+
     eventSource.onerror = (e) => {
         console.warn("Stream connection error, retrying...", e);
     };
@@ -543,6 +552,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     initRealtimeStream();
 
+    setInterval(fetchAndInitStrategies, 2000);
     setInterval(fetchAccountStatus, 2000);
     setInterval(fetchActivePositions, 1000);
     setInterval(fetchTradeHistory, 3000);
