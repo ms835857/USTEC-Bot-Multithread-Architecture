@@ -19,11 +19,26 @@ function getSystemPython() {
 }
 
 /**
+ * Proactively kills any orphaned process listening on port 8000.
+ */
+function killPort8000AndOrphans() {
+  if (process.platform === 'win32') {
+    try {
+      const { execSync } = require('child_process');
+      const cmd = `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"`;
+      execSync(cmd, { stdio: 'ignore' });
+    } catch (e) {}
+  }
+}
+
+/**
  * Spawns the web_server Python process.
  * Dynamically detects app.isPackaged to run bundled web_server.exe in production,
  * or system python web_server.py in development mode.
  */
 function startPythonBackend() {
+  killPort8000AndOrphans();
+
   let executable;
   let args = [];
   let workingDir = __dirname;
