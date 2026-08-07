@@ -141,6 +141,16 @@ def run_strategy_loop(strategy, symbol: str, corr_symbol: str):
                     position=pos_info
                 )
             else:
+                with web_server.strategy_states_lock:
+                    prev_state = web_server.strategy_states.get(strategy.strategy_name, {})
+                if prev_state.get("status") == "POSITION_ACTIVE" or prev_state.get("position") is not None:
+                    web_server.update_strategy_state(
+                        strategy.strategy_name,
+                        strategy.magic_number,
+                        status="SCANNING",
+                        last_action="Position Closed. Resuming market scan...",
+                        position=None
+                    )
                 strategy.run_strategy_step(symbol, corr_symbol, mt5_lock=mt5_lock, logger=logger)
 
             time.sleep(3)
