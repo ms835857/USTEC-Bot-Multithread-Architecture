@@ -403,16 +403,30 @@ setInterval(() => {
     });
 }, 1000);
 
+// Fetch REST Strategies Status
+async function fetchStrategies() {
+    try {
+        const res = await fetch("/api/strategies");
+        if (!res.ok) return;
+        const strats = await res.json();
+        if (Array.isArray(strats)) {
+            strats.forEach(strat => updateStrategyCard(strat));
+        }
+    } catch (e) {}
+}
+
 // App Initialization
 document.addEventListener("DOMContentLoaded", () => {
     initStrategyGrid();
     setupOverlayHandlers();
     initSSEStream();
 
+    fetchStrategies();
     fetchAccountStatus();
     fetchActivePositions();
     fetchTradeHistory();
 
+    setInterval(fetchStrategies, 2000);
     setInterval(fetchAccountStatus, 2000);
     setInterval(fetchActivePositions, 1000);
     setInterval(fetchTradeHistory, 3000);

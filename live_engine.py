@@ -118,8 +118,14 @@ def run_strategy_loop(strategy, symbol: str, corr_symbol: str):
 
     while True:
         try:
-            with mt5_lock:
-                helpers.update_session_data(symbol)
+            if mt5_lock.acquire(timeout=3.0):
+                try:
+                    helpers.update_session_data(symbol)
+                finally:
+                    mt5_lock.release()
+            else:
+                time.sleep(1)
+                continue
 
             # Check if active trade is already open for this strategy
             pos_info = helpers.manage_open_position(
