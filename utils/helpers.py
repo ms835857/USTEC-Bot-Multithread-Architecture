@@ -653,11 +653,11 @@ def get_h1_retracement_target(symbol, lookback=50):
 def check_m5_reclaim_candle(symbol, vwap):
     df = get_data(symbol, mt5.TIMEFRAME_M5, 3)
     if df is None or len(df) < 2:
-        return False, None
+        return False, None, None
     last_closed = df.iloc[-2]
     if last_closed['close'] > vwap and last_closed['open'] < vwap:
-        return True, float(last_closed['low'])
-    return False, None
+        return True, float(last_closed['low']), float(last_closed['close'])
+    return False, None, None
 
 
 def check_amd_sweep_and_bos(symbol, asia_low):
