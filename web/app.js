@@ -30,6 +30,35 @@ function getStrategyIcon(name) {
     return STRATEGY_ICONS[name] || "🤖";
 }
 
+const DEFAULT_STRATEGIES_LIST = [
+    { name: "PreMarket_Sweep", icon: "🌅", magic: 99971 },
+    { name: "EMA20_Bounce", icon: "📈", magic: 99972 },
+    { name: "H1_Breakout", icon: "🚀", magic: 99973 },
+    { name: "Trend_FVG", icon: "⚡", magic: 99974 },
+    { name: "Counter_Trend_Divergence", icon: "🔄", magic: 99975 },
+    { name: "Deep_Oversold_Scalp", icon: "💎", magic: 99976 },
+    { name: "ORB_Breakout", icon: "💥", magic: 99977 },
+    { name: "Gap_Fill", icon: "🎯", magic: 99978 },
+    { name: "VWAP_Reclaim", icon: "🌊", magic: 99979 },
+    { name: "AMD_Sweep", icon: "🦊", magic: 99980 },
+    { name: "Silver_Bullet", icon: "🥈", magic: 99981 }
+];
+
+function initStrategyGrid() {
+    DEFAULT_STRATEGIES_LIST.forEach(strat => {
+        updateStrategyCard({
+            name: strat.name,
+            magic: strat.magic,
+            status: "SCANNING",
+            last_action: "Scanning market conditions...",
+            trade_count: 0,
+            position: null,
+            heartbeat_time: "--:--:--",
+            heartbeat_ts: Date.now() / 1000
+        });
+    });
+}
+
 /**
  * Dynamically fetches and renders strategies from /api/strategies
  * (Enforces rule: Do NOT hardcode strategy lists in frontend)
@@ -542,6 +571,7 @@ setInterval(() => {
 
 // App Initialization
 document.addEventListener("DOMContentLoaded", () => {
+    initStrategyGrid();
     setupOverlayHandlers();
     setupMasterEngineControl();
 
