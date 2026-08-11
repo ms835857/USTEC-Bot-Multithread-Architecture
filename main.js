@@ -137,6 +137,17 @@ function createWindow() {
   const indexPath = path.join(__dirname, 'web', 'index.html');
   mainWindow.loadFile(indexPath);
 
+  // Enable F5 / Ctrl+R live reload & Ctrl+Shift+I DevTools for rapid UI iteration
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown') {
+      if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) {
+        mainWindow.reload();
+      } else if (input.control && input.shift && input.key.toLowerCase() === 'i') {
+        mainWindow.webContents.toggleDevTools();
+      }
+    }
+  });
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
   });

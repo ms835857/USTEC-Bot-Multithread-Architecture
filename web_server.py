@@ -47,28 +47,42 @@ broadcast_thread_lock = threading.Lock()
 
 def discover_strategies():
     """
-    Dynamically scans the strategies/ directory for subclasses of BaseStrategy.
-    Discovers strategy modules automatically without hardcoding magic numbers or strategy lists.
+    Dynamically scans and instantiates strategy subclasses of BaseStrategy.
+    Supports both standard directory scanning and PyInstaller bundled module inspection.
     """
     discovered = []
     try:
         from strategies.base_strategy import BaseStrategy
+        
+        known_module_names = [
+            "premarket_sweep", "ema_bounce", "h1_breakout", "trend_fvg",
+            "counter_trend_divergence", "deep_oversold_scalp", "orb_breakout",
+            "gap_fill", "vwap_reclaim", "amd_sweep", "silver_bullet"
+        ]
+
         strategies_dir = os.path.join(os.path.dirname(__file__), "strategies")
         if os.path.isdir(strategies_dir):
-            for filename in os.listdir(strategies_dir):
-                if filename.endswith(".py") and filename not in ("__init__.py", "base_strategy.py"):
-                    mod_name = filename[:-3]
-                    try:
-                        mod = importlib.import_module(f"strategies.{mod_name}")
-                        for attr_name in dir(mod):
-                            attr = getattr(mod, attr_name)
-                            if (inspect.isclass(attr) and 
-                                issubclass(attr, BaseStrategy) and 
-                                attr is not BaseStrategy):
-                                instance = attr()
-                                discovered.append(instance)
-                    except Exception as err:
-                        print(f"[DISCOVERY WARNING] Could not load strategy from {filename}: {err}")
+            dir_modules = [
+                filename[:-3] for filename in os.listdir(strategies_dir)
+                if filename.endswith(".py") and filename not in ("__init__.py", "base_strategy.py")
+            ]
+            module_names = list(set(dir_modules + known_module_names))
+        else:
+            module_names = known_module_names
+
+        for mod_name in module_names:
+            try:
+                mod = importlib.import_module(f"strategies.{mod_name}")
+                for attr_name in dir(mod):
+                    attr = getattr(mod, attr_name)
+                    if (inspect.isclass(attr) and 
+                        any(b.__name__ == "BaseStrategy" for b in attr.__mro__) and 
+                        attr.__name__ != "BaseStrategy"):
+                        instance = attr()
+                        if not any(d.strategy_name == instance.strategy_name for d in discovered):
+                            discovered.append(instance)
+            except Exception as err:
+                print(f"[DISCOVERY WARNING] Could not load strategy module {mod_name}: {err}")
     except Exception as e:
         print(f"[DISCOVERY WARNING] Error scanning strategies package: {e}")
 
@@ -124,9 +138,12 @@ def update_strategy_state(name, magic, status="SCANNING", last_action="Scanning 
     now_ts = time.time()
     now_str = time.strftime("%H:%M:%S", time.localtime(now_ts))
 
+    ws_mod = sys.modules.get('web_server', sys.modules.get('__main__'))
+    target_dict = getattr(ws_mod, 'strategy_states', strategy_states)
+
     with strategy_states_lock:
-        prev = strategy_states.get(name, {})
-        strategy_states[name] = {
+        prev = target_dict.get(name, {})
+        state_obj = {
             "name": name,
             "magic": magic,
             "status": status,
@@ -137,7 +154,10 @@ def update_strategy_state(name, magic, status="SCANNING", last_action="Scanning 
             "heartbeat_ts": now_ts,
             "timestamp": now_ts
         }
-    broadcast_sse("strategy_update", strategy_states[name])
+        target_dict[name] = state_obj
+        strategy_states[name] = state_obj
+
+    broadcast_sse("strategy_update", state_obj)
 
     if position or status in ["POSITION_ACTIVE", "TRADE_OPEN"]:
         pos_list = get_active_engine_positions()
@@ -407,8 +427,15 @@ class EngineDashboardHandler(BaseHTTPRequestHandler):
         self.send_json(data)
 
     def handle_api_strategies(self):
+        ws_mod = sys.modules.get('web_server', sys.modules.get('__main__'))
+        target_dict = getattr(ws_mod, 'strategy_states', strategy_states)
         with strategy_states_lock:
-            data = list(strategy_states.values())
+            data = list(target_dict.values())
+            try:
+                with open("debug_api.txt", "a", encoding="utf-8") as f:
+                    f.write(f"[{time.strftime('%H:%M:%S')}] handle_api_strategies returning {len(data)} items: {list(target_dict.keys())}\n")
+            except Exception:
+                pass
         self.send_json(data)
 
     def handle_api_positions(self):
