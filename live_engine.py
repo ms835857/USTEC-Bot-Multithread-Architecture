@@ -49,7 +49,11 @@ STRATEGY_VISUALS = {
 DEFAULT_VISUAL = {"color": "\033[92m", "icon": "🤖"}
 
 logger_cache = {}
-mt5_lock = threading.Lock()
+# Use web_server's MT5 lock as the single global lock for all MT5 API calls.
+# In the main branch, live_engine.py was the entry point and owned the only lock.
+# Now that web_server.py is the entry point, we share its lock to prevent
+# concurrent MT5 IPC calls which cause None returns from the single-threaded DLL.
+mt5_lock = web_server.mt5_init_lock
 
 
 class AutoFlushingFileHandler(logging.FileHandler):
@@ -117,6 +121,15 @@ def run_strategy_loop(strategy, symbol: str, corr_symbol: str):
     )
 
     while True:
+        if not web_server.engine_running_event.is_set():
+            web_server.update_strategy_state(
+                strategy.strategy_name,
+                strategy.magic_number,
+                status="PAUSED",
+                last_action="Engine paused via Master Control."
+            )
+            time.sleep(1)
+            continue
         try:
             if mt5_lock.acquire(timeout=3.0):
                 try:

@@ -1,0 +1,55 @@
+{
+  "name": "ustec-mt5-desktop-bot",
+  "version": "1.0.0",
+  "description": "MT5 USTEC Desktop Application Execution Engine",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build-py": "python -m PyInstaller --noconfirm --onedir web_server.py",
+    "build": "python -m PyInstaller --noconfirm --onedir web_server.py && electron-builder --win --dir -c.win.forceCodeSigning=false",
+    "dist": "electron-builder --win -c.win.forceCodeSigning=false",
+    "clean": "powershell -Command \"Get-Process -Name python, electron -ErrorAction SilentlyContinue | Stop-Process -Force\""
+  },
+  "keywords": [
+    "electron",
+    "mt5",
+    "ustec",
+    "trading-bot"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.ustec.tradingbot",
+    "productName": "USTEC MT5 Trading Bot",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/web_server",
+        "to": "web_server",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "forceCodeSigning": false,
+      "verifyUpdateCodeSignature": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

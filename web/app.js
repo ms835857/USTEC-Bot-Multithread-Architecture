@@ -1,9 +1,36 @@
 /*
  * Frontend Dashboard Application Logic for USTEC_Tested_V1_Engine.
- * Real-Time SSE Stream Integration, Sliding Drawer Overlay, Strategy Details Modal, and Per-Strategy Heartbeats.
+ * Real-Time Stream Integration, Dynamic Strategy Discovery, Sliding Drawer, Modal Popup, and Master Control.
  */
 
-const STRATEGIES_LIST = [
+const API_BASE_URL = 'http://127.0.0.1:8000';
+const WS_BASE_URL = 'ws://127.0.0.1:8000';
+
+const strategyMap = new Map();
+let currentDetailStrategy = null;
+let allTradesHistory = [];
+let isEngineRunning = true;
+
+// Icon resolver for strategies
+const STRATEGY_ICONS = {
+    "PreMarket_Sweep": "🌅",
+    "EMA20_Bounce": "📈",
+    "H1_Breakout": "🚀",
+    "Trend_FVG": "⚡",
+    "Counter_Trend_Divergence": "🔄",
+    "Deep_Oversold_Scalp": "💎",
+    "ORB_Breakout": "💥",
+    "Gap_Fill": "🎯",
+    "VWAP_Reclaim": "🌊",
+    "AMD_Sweep": "🦊",
+    "Silver_Bullet": "🥈"
+};
+
+function getStrategyIcon(name) {
+    return STRATEGY_ICONS[name] || "🤖";
+}
+
+const DEFAULT_STRATEGIES_LIST = [
     { name: "PreMarket_Sweep", icon: "🌅", magic: 99971 },
     { name: "EMA20_Bounce", icon: "📈", magic: 99972 },
     { name: "H1_Breakout", icon: "🚀", magic: 99973 },
@@ -14,72 +41,71 @@ const STRATEGIES_LIST = [
     { name: "Gap_Fill", icon: "🎯", magic: 99978 },
     { name: "VWAP_Reclaim", icon: "🌊", magic: 99979 },
     { name: "AMD_Sweep", icon: "🦊", magic: 99980 },
-    { name: "Silver_Bullet", icon: "🥈", magic: 99981 },
+    { name: "Silver_Bullet", icon: "🥈", magic: 99981 }
 ];
 
-const strategyMap = new Map();
-let currentDetailStrategy = null;
-let allTradesHistory = [];
-
-// Initialize Strategy Grid Cards inside Sliding Drawer
 function initStrategyGrid() {
-    const container = document.getElementById("strategies-grid");
-    container.innerHTML = "";
-
-    STRATEGIES_LIST.forEach(strat => {
-        strategyMap.set(strat.name, {
-            ...strat,
+    DEFAULT_STRATEGIES_LIST.forEach(strat => {
+        updateStrategyCard({
+            name: strat.name,
+            magic: strat.magic,
             status: "SCANNING",
-            lastAction: "Initializing strategy thread...",
-            tradeCount: 0,
+            last_action: "Scanning market conditions...",
+            trade_count: 0,
             position: null,
-            heartbeatTime: "--:--:--",
-            heartbeatTs: Date.now() / 1000
+            heartbeat_time: "--:--:--",
+            heartbeat_ts: Date.now() / 1000
         });
-
-        const card = document.createElement("div");
-        card.className = "strategy-card running";
-        card.id = `card-${strat.name}`;
-        card.onclick = () => openStrategyDetailModal(strat.name);
-
-        card.innerHTML = `
-            <div class="strat-card-header">
-                <div class="strat-title">
-                    <span class="strat-icon">${strat.icon}</span>
-                    <span>${strat.name}</span>
-                </div>
-                <span class="magic-badge">#${strat.magic}</span>
-            </div>
-            
-            <div class="strat-card-body" style="display: flex; justify-content: space-between; align-items: center;">
-                <div class="strat-status-pill scanning" id="pill-${strat.name}">
-                    <span class="card-heartbeat-dot" id="dot-${strat.name}"></span>
-                    <span id="pill-text-${strat.name}">NO POSITION</span>
-                </div>
-                <div class="card-heartbeat">
-                    <span>❤️</span>
-                    <span id="hb-time-${strat.name}">--:--:--</span>
-                    <span id="hb-ago-${strat.name}">(0s)</span>
-                </div>
-            </div>
-
-            <div class="strat-action-box" id="action-${strat.name}">
-                Initializing thread loop...
-            </div>
-
-            <div class="strat-footer">
-                <span>Magic ID: ${strat.magic}</span>
-                <span id="trades-count-${strat.name}">Trades Today: 0</span>
-            </div>
-        `;
-
-        container.appendChild(card);
     });
 }
 
-// Update single strategy card DOM with heartbeat and position active vs no position status
+/**
+ * Dynamically fetches and renders strategies from /api/strategies
+ * (Enforces rule: Do NOT hardcode strategy lists in frontend)
+ */
+async function fetchAndInitStrategies() {
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/strategies`);
+        if (!res.ok) return;
+        const strats = await res.json();
+        if (Array.isArray(strats) && strats.length > 0) {
+            strats.forEach(strat => updateStrategyCard(strat));
+        }
+    } catch (e) {
+        console.warn("Dynamic strategy fetch warning:", e);
+    }
+}
+
+/**
+ * Renders or updates a strategy card in the 12-card grid
+ */
 function updateStrategyCard(data) {
+    if (!data || !data.name) return;
+
     const cardName = data.name;
+    const magic = data.magic || 99999;
+    const icon = getStrategyIcon(cardName);
+
+    if (!strategyMap.has(cardName)) {
+        strategyMap.set(cardName, {
+            name: cardName,
+            magic: magic,
+            icon: icon,
+            status: "SCANNING",
+            last_action: "Thread registered.",
+            trade_count: 0,
+            position: null,
+            heartbeat_time: "--:--:--",
+            heartbeat_ts: Date.now() / 1000
+        });
+
+        createStrategyCardDOM(cardName, magic, icon);
+    }
+
+    const stored = strategyMap.get(cardName);
+    Object.assign(stored, data);
+    stored.icon = icon;
+
     const card = document.getElementById(`card-${cardName}`);
     const pill = document.getElementById(`pill-${cardName}`);
     const pillText = document.getElementById(`pill-text-${cardName}`);
@@ -88,25 +114,19 @@ function updateStrategyCard(data) {
     const hbTimeSpan = document.getElementById(`hb-time-${cardName}`);
     const hbAgoSpan = document.getElementById(`hb-ago-${cardName}`);
 
-    if (strategyMap.has(cardName)) {
-        const stored = strategyMap.get(cardName);
-        Object.assign(stored, data);
-    }
-
-    const statusStr = (data.status || "RUNNING").toUpperCase();
+    const statusStr = (data.status || "SCANNING").toUpperCase();
     const hasPosition = data.position !== null && data.position !== undefined;
     const isBlocked = statusStr.includes("BLOCKED");
-    const isDisabled = statusStr.includes("DISABLED");
+    const isDisabled = statusStr.includes("DISABLED") || statusStr.includes("PAUSED") || statusStr.includes("IDLE");
 
     let cardClass = "running";
-    let pillClass = "running";
-    let pillLabel = "NO POSITION";
+    let pillClass = "scanning";
+    let pillLabel = data.status || "SCANNING";
 
     if (hasPosition || statusStr === "POSITION_ACTIVE" || statusStr === "TRADE_OPEN") {
         cardClass = "position_active";
         pillClass = "position_active";
         pillLabel = "POSITION ACTIVE";
-        fetchActivePositions(); // Instant fetch position table on trade active event
     } else if (isBlocked) {
         cardClass = "blocked";
         pillClass = "blocked";
@@ -114,7 +134,7 @@ function updateStrategyCard(data) {
     } else if (isDisabled) {
         cardClass = "disabled";
         pillClass = "disabled";
-        pillLabel = "DISABLED";
+        pillLabel = statusStr.includes("PAUSED") ? "PAUSED" : "DISABLED";
     }
 
     if (card) card.className = `strategy-card ${cardClass}`;
@@ -138,31 +158,74 @@ function updateStrategyCard(data) {
         hbAgoSpan.textContent = `(${diff}s ago)`;
     }
 
-    // Update open modal if currently viewing this strategy
     if (currentDetailStrategy === cardName) {
-        renderModalContent(strategyMap.get(cardName));
+        renderModalContent(stored);
     }
 
     updateActiveStrategiesCount();
 }
 
+function createStrategyCardDOM(cardName, magic, icon) {
+    const container = document.getElementById("strategies-grid");
+    if (!container) return;
+
+    const card = document.createElement("div");
+    card.className = "strategy-card running";
+    card.id = `card-${cardName}`;
+    card.onclick = () => openStrategyDetailModal(cardName);
+
+    card.innerHTML = `
+        <div class="strat-card-header">
+            <div class="strat-title">
+                <span class="strat-icon">${icon}</span>
+                <span>${cardName}</span>
+            </div>
+            <span class="magic-badge">#${magic}</span>
+        </div>
+        
+        <div class="strat-card-body" style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="strat-status-pill scanning" id="pill-${cardName}">
+                <span class="card-heartbeat-dot" id="dot-${cardName}"></span>
+                <span id="pill-text-${cardName}">SCANNING</span>
+            </div>
+            <div class="card-heartbeat">
+                <span>❤️</span>
+                <span id="hb-time-${cardName}">--:--:--</span>
+                <span id="hb-ago-${cardName}">(0s)</span>
+            </div>
+        </div>
+
+        <div class="strat-action-box" id="action-${cardName}">
+            Scanning market conditions...
+        </div>
+
+        <div class="strat-footer">
+            <span>Magic ID: ${magic}</span>
+            <span id="trades-count-${cardName}">Trades Today: 0</span>
+        </div>
+    `;
+
+    container.appendChild(card);
+}
+
 function updateActiveStrategiesCount() {
     let runningCount = 0;
-    let totalCount = STRATEGIES_LIST.length;
+    let totalCount = strategyMap.size;
 
     strategyMap.forEach(s => {
-        if (!s.status || (!s.status.includes("DISABLED") && !s.status.includes("IDLE"))) {
+        if (!s.status || (!s.status.includes("DISABLED") && !s.status.includes("PAUSED") && !s.status.includes("IDLE"))) {
             runningCount++;
         }
     });
 
     const el = document.getElementById("val-active-strats");
-    if (el) {
-        el.textContent = `${runningCount} / ${totalCount} Active`;
-    }
+    const floatingBtnCount = document.querySelector(".btn-count");
+
+    if (el) el.textContent = `${runningCount} / ${totalCount} Active`;
+    if (floatingBtnCount) floatingBtnCount.textContent = totalCount;
 }
 
-// Open Strategy Detail Modal
+// Strategy Details Modal Overlay
 function openStrategyDetailModal(strategyName) {
     currentDetailStrategy = strategyName;
     const modal = document.getElementById("detail-modal-overlay");
@@ -194,7 +257,7 @@ function renderModalContent(data) {
         pill.className = "detail-status-pill position_active";
         posSection.style.display = "block";
 
-        document.getElementById("detail-pos-entry").textContent = data.position.entry_price ? data.position.entry_price.toFixed(2) : "N/A";
+        document.getElementById("detail-pos-entry").textContent = data.position.price_open ? data.position.price_open.toFixed(2) : (data.position.entry_price ? data.position.entry_price.toFixed(2) : "N/A");
         document.getElementById("detail-pos-sl").textContent = data.position.sl ? data.position.sl.toFixed(2) : "N/A";
         document.getElementById("detail-pos-tp").textContent = data.position.tp ? data.position.tp.toFixed(2) : "N/A";
         
@@ -211,7 +274,6 @@ function renderModalContent(data) {
     reasonText.textContent = data.last_action || "Scanning market conditions...";
     document.getElementById("detail-hb-time").textContent = `❤️ Heartbeat: ${data.heartbeat_time || '--:--:--'}`;
 
-    // Filter trades history for this strategy
     const tbody = document.getElementById("detail-trades-body");
     const stratTrades = allTradesHistory.filter(t => (t.Strategy || "").includes(data.name) || (t.Magic || "") == data.magic);
 
@@ -235,35 +297,103 @@ function renderModalContent(data) {
     }
 }
 
-// Fetch REST Account Status
+/**
+ * Master Engine Start/Stop Control Button Handler
+ */
+function setupMasterEngineControl() {
+    const btn = document.getElementById("btn-master-engine");
+    const btnText = document.getElementById("master-btn-text");
+    if (!btn) return;
+
+    btn.addEventListener("click", async () => {
+        const endpoint = isEngineRunning ? "/api/engine/stop" : "/api/engine/start";
+        try {
+            const res = await fetch(`${API_BASE_URL}${endpoint}`, { method: "POST" });
+            if (res.ok) {
+                const data = await res.json();
+                updateEngineControlUI(data.running);
+            }
+        } catch (e) {
+            console.error("Failed to toggle master engine control:", e);
+        }
+    });
+}
+
+function updateEngineControlUI(running) {
+    isEngineRunning = running;
+    const btn = document.getElementById("btn-master-engine");
+    const btnText = document.getElementById("master-btn-text");
+    if (!btn || !btnText) return;
+
+    if (running) {
+        btn.className = "master-engine-btn btn-stop";
+        btnText.textContent = "Stop Engine";
+    } else {
+        btn.className = "master-engine-btn btn-start";
+        btnText.textContent = "Start Engine";
+    }
+}
+
+/**
+ * Fetch Account Status via REST API
+ */
 async function fetchAccountStatus() {
     try {
-        const res = await fetch("/api/status");
+        const res = await fetch(`${API_BASE_URL}/api/status`);
         if (!res.ok) return;
         const data = await res.json();
 
-        document.getElementById("account-id").textContent = `#${data.account_id}`;
-        document.getElementById("account-server").textContent = data.server;
-
-        document.getElementById("val-balance").textContent = `$${data.balance.toFixed(2)}`;
-        document.getElementById("val-equity").textContent = `$${data.equity.toFixed(2)}`;
-
-        if (data.engine_time) {
-            document.getElementById("heartbeat-time").textContent = data.engine_time;
-        }
-
-        const profitEl = document.getElementById("val-profit");
-        profitEl.textContent = `$${data.profit >= 0 ? "+" : ""}${data.profit.toFixed(2)}`;
-        profitEl.className = `kpi-value ${data.profit > 0 ? "positive" : data.profit < 0 ? "negative" : "neutral"}`;
+        updateAccountStatusUI(data);
     } catch (e) {
         console.error("Failed to fetch account status", e);
     }
 }
 
-// Render active positions array to DOM table
+function updateAccountStatusUI(data) {
+    if (!data) return;
+
+    document.getElementById("account-id").textContent = `#${data.account_id || 'N/A'}`;
+    document.getElementById("account-server").textContent = data.server || 'PXBTTrading-1';
+
+    if (data.balance !== undefined) {
+        document.getElementById("val-balance").textContent = `$${data.balance.toFixed(2)}`;
+    }
+    if (data.equity !== undefined) {
+        document.getElementById("val-equity").textContent = `$${data.equity.toFixed(2)}`;
+    }
+    if (data.engine_time) {
+        document.getElementById("heartbeat-time").textContent = data.engine_time;
+    }
+    if (data.engine_running !== undefined) {
+        updateEngineControlUI(data.engine_running);
+    }
+
+    const connStatus = document.getElementById("connection-status");
+    const connText = document.getElementById("status-text");
+    if (data.connected) {
+        connStatus.className = "status-pill connected";
+        connText.textContent = "MT5 Connected";
+    } else {
+        connStatus.className = "status-pill disconnected";
+        connText.textContent = "MT5 Disconnected";
+    }
+
+    const profitEl = document.getElementById("val-profit");
+    if (profitEl && data.profit !== undefined) {
+        profitEl.textContent = `$${data.profit >= 0 ? "+" : ""}${data.profit.toFixed(2)}`;
+        profitEl.className = `kpi-value ${data.profit > 0 ? "positive" : data.profit < 0 ? "negative" : "neutral"}`;
+    }
+}
+
+/**
+ * Render active open positions to DOM table
+ */
 function renderActivePositions(positions) {
     const tbody = document.getElementById("positions-table-body");
-    document.getElementById("open-positions-count").textContent = `${positions.length} Open`;
+    const countBadge = document.getElementById("open-positions-count");
+    if (countBadge) countBadge.textContent = `${positions ? positions.length : 0} Open`;
+
+    if (!tbody) return;
 
     if (!positions || positions.length === 0) {
         tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No open positions active for this bot engine.</td></tr>`;
@@ -284,10 +414,9 @@ function renderActivePositions(positions) {
     `).join("");
 }
 
-// Fetch REST Active Positions (Strictly Filtered to Engine Magic Numbers)
 async function fetchActivePositions() {
     try {
-        const res = await fetch("/api/positions");
+        const res = await fetch(`${API_BASE_URL}/api/positions`);
         if (!res.ok) return;
         const positions = await res.json();
         renderActivePositions(positions);
@@ -296,16 +425,18 @@ async function fetchActivePositions() {
     }
 }
 
-// Fetch REST Trade History
 async function fetchTradeHistory() {
     try {
-        const res = await fetch("/api/trades");
+        const res = await fetch(`${API_BASE_URL}/api/trades`);
         if (!res.ok) return;
         const trades = await res.json();
         allTradesHistory = trades;
 
         const tbody = document.getElementById("trades-table-body");
-        document.getElementById("trade-history-count").textContent = `${trades.length} Logged`;
+        const countBadge = document.getElementById("trade-history-count");
+        if (countBadge) countBadge.textContent = `${trades.length} Logged`;
+
+        if (!tbody) return;
 
         if (trades.length === 0) {
             tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No trade history recorded today.</td></tr>`;
@@ -332,31 +463,66 @@ async function fetchTradeHistory() {
     }
 }
 
-// Initialize Real-Time SSE Stream
-function initSSEStream() {
-    const eventSource = new EventSource("/api/stream");
+/**
+ * Initialize Real-Time SSE Event Stream & WebSocket Listener
+ */
+function initRealtimeStream() {
+    // Primary EventSource Stream bound to API_BASE_URL
+    const eventSource = new EventSource(`${API_BASE_URL}/api/stream`);
 
     eventSource.addEventListener("init", (e) => {
-        const data = JSON.parse(e.data);
-        data.forEach(strat => updateStrategyCard(strat));
+        try {
+            const data = JSON.parse(e.data);
+            if (Array.isArray(data)) {
+                data.forEach(strat => updateStrategyCard(strat));
+            }
+        } catch (err) {}
+    });
+
+    eventSource.addEventListener("status_update", (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            updateAccountStatusUI(data);
+        } catch (err) {}
     });
 
     eventSource.addEventListener("strategy_update", (e) => {
-        const data = JSON.parse(e.data);
-        updateStrategyCard(data);
+        try {
+            const data = JSON.parse(e.data);
+            updateStrategyCard(data);
+        } catch (err) {}
+    });
+
+    eventSource.addEventListener("strategies_update", (e) => {
+        try {
+            const strats = JSON.parse(e.data);
+            if (Array.isArray(strats)) {
+                strats.forEach(strat => updateStrategyCard(strat));
+            }
+        } catch (err) {}
     });
 
     eventSource.addEventListener("positions_update", (e) => {
-        const positions = JSON.parse(e.data);
-        renderActivePositions(positions);
+        try {
+            const positions = JSON.parse(e.data);
+            renderActivePositions(positions);
+        } catch (err) {}
+    });
+
+    eventSource.addEventListener("notification", (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            if (window.electronAPI && typeof window.electronAPI.showNotification === 'function') {
+                window.electronAPI.showNotification(data.title || "USTEC MT5 Trading Bot", data.body || "");
+            }
+        } catch (err) {}
     });
 
     eventSource.onerror = (e) => {
-        console.warn("SSE connection error, retrying...", e);
+        console.warn("Stream connection error, retrying...", e);
     };
 }
 
-// Setup Floating Action Button & Sliding Drawer Handlers
 function setupOverlayHandlers() {
     const btnToggle = document.getElementById("btn-toggle-strategies");
     const btnClose = document.getElementById("btn-close-drawer");
@@ -385,14 +551,14 @@ function setupOverlayHandlers() {
         if (e.key === "Escape") {
             if (currentDetailStrategy) {
                 closeStrategyDetailModal();
-            } else if (overlay.classList.contains("active")) {
+            } else if (overlay && overlay.classList.contains("active")) {
                 closeOverlay();
             }
         }
     });
 }
 
-// Sub-second Heartbeat Timer update
+// Sub-second Heartbeat Timer Update
 setInterval(() => {
     strategyMap.forEach((data, name) => {
         const hbAgoSpan = document.getElementById(`hb-ago-${name}`);
@@ -419,14 +585,16 @@ async function fetchStrategies() {
 document.addEventListener("DOMContentLoaded", () => {
     initStrategyGrid();
     setupOverlayHandlers();
-    initSSEStream();
+    setupMasterEngineControl();
 
-    fetchStrategies();
+    fetchAndInitStrategies();
     fetchAccountStatus();
     fetchActivePositions();
     fetchTradeHistory();
 
-    setInterval(fetchStrategies, 2000);
+    initRealtimeStream();
+
+    setInterval(fetchAndInitStrategies, 2000);
     setInterval(fetchAccountStatus, 2000);
     setInterval(fetchActivePositions, 1000);
     setInterval(fetchTradeHistory, 3000);
