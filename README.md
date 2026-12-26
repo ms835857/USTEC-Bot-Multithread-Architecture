@@ -114,3 +114,9 @@ Because the engine uses dynamic discovery, adding a new strategy is extremely si
 ---
 
 *Built with precision for institutional-grade execution.* 🚀
+
+## Project guide
+
+[Project brief](PRD.md) · [Run locally](docs/RUNBOOK.md) · [Architecture](docs/ARCHITECTURE.md) · [Review status](PROJECT_STATUS.md)
+
+![Inspect strategies → Trace server events → Review the UI](docs/media/workflow.png)
